@@ -1,0 +1,6 @@
+energy_type_id,energy_type,energy_category,is_renewable,native_unit
+1,Electricity,Electricity,False,kWh
+2,Natural Gas,Fuel,False,GJ
+3,District Energy,Heat,False,GJ
+4,Solar Power,Electricity,True,kWh
+5,Solar Thermal,Heat,True,GJ

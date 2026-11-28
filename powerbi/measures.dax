@@ -1,0 +1,127 @@
+// =====================================================================
+// DAX for the Calgary Corporate Energy dashboard
+// Create a table called _Measures (Enter data > one empty column, then
+// delete the column) and add each measure below to it.
+// =====================================================================
+
+
+// ---------------------------------------------------------------------
+// 1. Date table   (Modeling > New table)
+//    Then: Table tools > Mark as date table > 'Date'[Date]
+// ---------------------------------------------------------------------
+Date =
+VAR _MaxData = EOMONTH ( MAX ( Energy[date] ), 0 )
+RETURN
+ADDCOLUMNS (
+    CALENDAR ( DATE ( 2014, 1, 1 ), DATE ( YEAR ( _MaxData ), 12, 31 ) ),
+    "Year",          YEAR ( [Date] ),
+    "Month No",      MONTH ( [Date] ),
+    "Month",         FORMAT ( [Date], "MMM" ),
+    "Year-Month",    FORMAT ( [Date], "YYYY-MM" ),
+    "Quarter",       "Q" & QUARTER ( [Date] ),
+    "Season",        SWITCH ( MONTH ( [Date] ),
+                        12, "Winter", 1, "Winter", 2, "Winter",
+                        3, "Spring", 4, "Spring", 5, "Spring",
+                        6, "Summer", 7, "Summer", 8, "Summer",
+                        "Fall" ),
+    "Has Data",      [Date] <= _MaxData
+)
+// Sort 'Date'[Month] by 'Date'[Month No].
+
+
+// ---------------------------------------------------------------------
+// 2. Relationships (Model view) - all single direction, many-to-one
+//    Energy[date]           -> 'Date'[Date]
+//    Energy[site_id]        -> Facility[site_id]
+//    Energy[energy_type_id] -> 'Energy Type'[energy_type_id]
+// ---------------------------------------------------------------------
+
+
+// ---------------------------------------------------------------------
+// 3. Calculated column on Facility (helps like-for-like comparisons:
+//    Calgary Housing sites only start reporting in mid-2018)
+// ---------------------------------------------------------------------
+Reporting Since = YEAR ( Facility[first_reading] )
+
+
+// ---------------------------------------------------------------------
+// 4. Measures
+// ---------------------------------------------------------------------
+
+Total Energy (GJ) =
+SUM ( Energy[consumption_gj] )
+
+Total Energy (TJ) =
+DIVIDE ( [Total Energy (GJ)], 1000 )
+
+Electricity (MWh) =
+DIVIDE (
+    CALCULATE ( SUM ( Energy[consumption] ), 'Energy Type'[energy_type] = "Electricity" ),
+    1000
+)
+
+Natural Gas (GJ) =
+CALCULATE ( SUM ( Energy[consumption] ), 'Energy Type'[energy_type] = "Natural Gas" )
+
+Solar Generation (MWh) =
+DIVIDE (
+    CALCULATE ( SUM ( Energy[consumption] ), 'Energy Type'[energy_type] = "Solar Power" ),
+    1000
+)
+
+Renewable Share % =
+DIVIDE (
+    CALCULATE ( [Total Energy (GJ)], 'Energy Type'[is_renewable] = TRUE () ),
+    [Total Energy (GJ)]
+)
+
+Active Sites =
+DISTINCTCOUNT ( Energy[site_id] )
+
+GJ per Site =
+DIVIDE ( [Total Energy (GJ)], [Active Sites] )
+
+// Prior-year value that only covers months that already have data,
+// so a partial current year is compared with the same months last year.
+Total Energy PY (GJ) =
+CALCULATE (
+    [Total Energy (GJ)],
+    CALCULATETABLE ( DATEADD ( 'Date'[Date], -1, YEAR ), 'Date'[Has Data] = TRUE () )
+)
+
+Total Energy YoY % =
+VAR _cur = CALCULATE ( [Total Energy (GJ)], 'Date'[Has Data] = TRUE () )
+VAR _py  = [Total Energy PY (GJ)]
+RETURN IF ( NOT ISBLANK ( _py ), DIVIDE ( _cur - _py, _py ) )
+
+Total Energy YTD (GJ) =
+TOTALYTD ( [Total Energy (GJ)], 'Date'[Date] )
+
+Rolling 12M Energy (GJ) =
+CALCULATE (
+    [Total Energy (GJ)],
+    DATESINPERIOD ( 'Date'[Date], MAX ( 'Date'[Date] ), -12, MONTH )
+)
+
+Latest Month =
+FORMAT ( MAX ( Energy[date] ), "MMM YYYY" )
+
+// Dynamic title for the KPI header
+Report Subtitle =
+"City of Calgary corporate facilities · data through " & [Latest Month]
+
+// Conditional formatting helper: green when usage fell, red when it rose
+YoY Colour =
+SWITCH (
+    TRUE (),
+    ISBLANK ( [Total Energy YoY %] ), "#8A8F98",
+    [Total Energy YoY %] <= 0, "#1B8A5A",
+    "#C0392B"
+)
+
+// Rank facilities within the current filter (for Top N tables)
+Facility Rank =
+IF (
+    ISINSCOPE ( Facility[facility_name] ),
+    RANKX ( ALLSELECTED ( Facility[facility_name] ), [Total Energy (GJ)], , DESC )
+)
